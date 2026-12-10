@@ -48,44 +48,40 @@ fn render_progress(
 
     let row_width = area.width.min(MAX_PROGRESS_WIDTH);
 
-    for (i, (key, task)) in tasks.iter().enumerate() {
-        if i >= area.height as usize {
-            break;
-        }
-
+    for (i, (key, task)) in tasks.iter().enumerate().take(area.height as usize) {
         let row = Rect::new(area.x, area.y + i as u16, row_width, 1);
+        let name = format!("{}{}", "  ".repeat(key.level() as usize + 1), task.name);
 
-        let indent = "  ".repeat(key.level() as usize + 1);
-        let name = format!("{indent}{}", task.name);
-
-        if let Some(fraction) = task.progress.as_ref().and_then(|p| p.fraction()) {
-            let fraction = fraction.clamp(0.0, 1.0);
-            let percent = (fraction * 100.0).floor() as u8;
-
-            if row_width > PERCENT_WIDTH {
-                let gauge_width = row_width - PERCENT_WIDTH;
-
-                frame.render_widget(
-                    LineGauge::default()
-                        .label(name)
-                        .ratio(f64::from(fraction))
-                        .filled_style(Style::default().fg(Color::Green))
-                        .unfilled_style(Style::default().fg(Color::DarkGray))
-                        .filled_symbol(symbols::line::THICK_HORIZONTAL)
-                        .unfilled_symbol(symbols::line::THICK_HORIZONTAL),
-                    Rect::new(row.x, row.y, gauge_width, 1),
-                );
-
-                frame.render_widget(
-                    Paragraph::new(format!("{percent:>3}%")).alignment(Alignment::Right),
-                    Rect::new(row.x + gauge_width, row.y, PERCENT_WIDTH, 1),
-                );
-            } else {
-                frame.render_widget(Paragraph::new(name), row);
-            }
-        } else {
+        let Some(fraction) = task.progress.as_ref().and_then(|p| p.fraction()) else {
             frame.render_widget(Paragraph::new(name), row);
+            continue;
+        };
+
+        let fraction = fraction.clamp(0.0, 1.0);
+
+        if row_width <= PERCENT_WIDTH {
+            frame.render_widget(Paragraph::new(name), row);
+            continue;
         }
+
+        let gauge_width = row_width - PERCENT_WIDTH;
+        let percent = (fraction * 100.0).floor() as u8;
+
+        frame.render_widget(
+            LineGauge::default()
+                .label(name)
+                .ratio(f64::from(fraction))
+                .filled_style(Style::default().fg(Color::Green))
+                .unfilled_style(Style::default().fg(Color::DarkGray))
+                .filled_symbol(symbols::line::THICK_HORIZONTAL)
+                .unfilled_symbol(symbols::line::THICK_HORIZONTAL),
+            Rect::new(row.x, row.y, gauge_width, 1),
+        );
+
+        frame.render_widget(
+            Paragraph::new(format!("{percent:>3}%")).alignment(Alignment::Right),
+            Rect::new(row.x + gauge_width, row.y, PERCENT_WIDTH, 1),
+        );
     }
 }
 
@@ -96,16 +92,13 @@ pub struct Clone {
 
 impl Clone {
     pub fn new(url: Url, path: PathBuf) -> Self {
-        Clone { url, path }
+        Self { url, path }
     }
 
     fn run(&self, terminal: &mut DefaultTerminal) -> MeetResult {
         terminal.insert_before(1, |buf| {
-            Line::from(vec![
-                "dst".dark_gray(),
-                format!(" {}", self.path.to_string_lossy()).into(),
-            ])
-            .render(buf.area, buf);
+            Line::from(vec!["dst ".dark_gray(), self.path.to_string_lossy().into()])
+                .render(buf.area, buf);
         })?;
 
         let progress_tree = gix::progress::prodash::tree::Root::new();
@@ -149,13 +142,11 @@ impl Clone {
 
         let fetch_url = fetch_url_rx
             .recv()
-            .ok()
-            .flatten()
+            .unwrap_or(None)
             .unwrap_or_else(|| self.url.to_string());
 
         terminal.insert_before(1, |buf| {
-            Line::from(vec!["src".dark_gray(), format!(" {fetch_url}").into()])
-                .render(buf.area, buf);
+            Line::from(vec!["src ".dark_gray(), fetch_url.into()]).render(buf.area, buf);
         })?;
 
         terminal.insert_before(1, |buf| {
@@ -197,7 +188,7 @@ impl Clone {
                     let spinner = spinner_frames[spinner_index % spinner_frames.len()];
 
                     frame.render_widget(
-                        Paragraph::new(Line::from(vec![spinner.cyan(), " fetch".into()])),
+                        Line::from(vec![spinner.cyan(), " fetch".into()]),
                         Rect::new(area.x, area.y, area.width, 1),
                     );
 
@@ -239,7 +230,7 @@ impl Clone {
         worker_result?;
 
         terminal.insert_before(1, |buf| {
-            Paragraph::new(Line::from(vec!["✓".green(), " clone".into()])).render(buf.area, buf);
+            Line::from(vec!["✓".green(), " clone".into()]).render(buf.area, buf);
         })?;
 
         Ok(())
