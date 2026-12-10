@@ -24,7 +24,7 @@ const MAX_PROGRESS_WIDTH: u16 = 100;
 const PERCENT_WIDTH: u16 = 5;
 
 enum FetchEvent {
-    Url(Option<String>),
+    Url(Url),
     Done,
 }
 
@@ -43,14 +43,14 @@ fn render_progress(
         let name = format!("{}{}", "  ".repeat(key.level() as usize + 1), task.name);
 
         let Some(fraction) = task.progress.as_ref().and_then(|p| p.fraction()) else {
-            frame.render_widget(Paragraph::new(name), row);
+            frame.render_widget(Line::from(name), row);
             continue;
         };
 
         let fraction = fraction.clamp(0.0, 1.0);
 
         if row_width <= PERCENT_WIDTH {
-            frame.render_widget(Paragraph::new(name), row);
+            frame.render_widget(Line::from(name), row);
             continue;
         }
 
@@ -105,12 +105,10 @@ impl Clone {
             let fetch_url_tx = fetch_tx.clone();
 
             let mut prepare_clone =
-                gix::prepare_clone(url, &path)?.configure_remote(move |remote| {
-                    let fetch_url = remote
-                        .url(gix::remote::Direction::Fetch)
-                        .map(ToString::to_string);
+                gix::prepare_clone(url.clone(), &path)?.configure_remote(move |remote| {
+                    let fetch_url = remote.url(gix::remote::Direction::Fetch).unwrap_or(&url);
 
-                    let _ = fetch_url_tx.send(FetchEvent::Url(fetch_url));
+                    let _ = fetch_url_tx.send(FetchEvent::Url(fetch_url.to_owned()));
 
                     Ok(remote)
                 });
@@ -130,9 +128,10 @@ impl Clone {
         });
 
         let fetch_url = match fetch_rx.recv() {
-            Ok(FetchEvent::Url(Some(url))) => url,
-            _ => self.url.to_string(),
-        };
+            Ok(FetchEvent::Url(url)) => url,
+            _ => self.url.clone(),
+        }
+        .to_string();
 
         terminal.insert_before(1, |buf| {
             Line::from(vec!["src ".dark_gray(), fetch_url.into()]).render(buf.area, buf);
@@ -147,7 +146,7 @@ impl Clone {
         let mut fetch_done = false;
         let mut render_error = None;
 
-        while !worker.is_finished() && render_error.is_none() {
+        loop {
             match fetch_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(FetchEvent::Done) => {
                     fetch_done = true;
@@ -202,12 +201,6 @@ impl Clone {
 
         if let Some(err) = render_error {
             return Err(err);
-        }
-
-        if !fetch_done {
-            terminal.insert_before(1, |buf| {
-                Line::from(vec!["✓".green(), " fetch".into()]).render(buf.area, buf);
-            })?;
         }
 
         worker_result?;
