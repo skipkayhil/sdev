@@ -1,15 +1,4 @@
-use std::{
-    fs,
-    io::stdout,
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU8, Ordering},
-        mpsc,
-    },
-    thread,
-    time::Duration,
-};
+use std::{fs, io::stdout, path::PathBuf, sync::mpsc, thread, time::Duration};
 
 use gix::Url;
 use gix::interrupt::IS_INTERRUPTED;
@@ -31,12 +20,13 @@ use ratatui_crossterm::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use crate::dep::{Dep, MeetResult, MetResult};
 use crate::ui::ratinit::DefaultTerminal;
 
-const FETCH_NOT_DONE: u8 = 0;
-const FETCH_DONE: u8 = 1;
-const FETCH_WRITTEN: u8 = 2;
-
 const MAX_PROGRESS_WIDTH: u16 = 100;
 const PERCENT_WIDTH: u16 = 5;
+
+enum FetchEvent {
+    Url(Option<String>),
+    Done,
+}
 
 fn render_progress(
     frame: &mut Frame,
@@ -104,10 +94,7 @@ impl Clone {
         let progress_tree = gix::progress::prodash::tree::Root::new();
         let worker_progress = progress_tree.clone();
 
-        let fetch_state = Arc::new(AtomicU8::new(FETCH_NOT_DONE));
-        let worker_fetch_state = Arc::clone(&fetch_state);
-
-        let (fetch_url_tx, fetch_url_rx) = mpsc::sync_channel(1);
+        let (fetch_tx, fetch_rx) = mpsc::channel();
 
         let url = self.url.clone();
         let path = self.path.clone();
@@ -115,13 +102,15 @@ impl Clone {
         let worker = thread::spawn(move || -> MeetResult {
             fs::create_dir_all(&path)?;
 
+            let fetch_url_tx = fetch_tx.clone();
+
             let mut prepare_clone =
                 gix::prepare_clone(url, &path)?.configure_remote(move |remote| {
                     let fetch_url = remote
                         .url(gix::remote::Direction::Fetch)
                         .map(ToString::to_string);
 
-                    let _ = fetch_url_tx.send(fetch_url);
+                    let _ = fetch_url_tx.send(FetchEvent::Url(fetch_url));
 
                     Ok(remote)
                 });
@@ -131,7 +120,7 @@ impl Clone {
             let (mut prepare_checkout, _) =
                 prepare_clone.fetch_then_checkout(fetch_progress, &IS_INTERRUPTED)?;
 
-            worker_fetch_state.store(FETCH_DONE, Ordering::Release);
+            let _ = fetch_tx.send(FetchEvent::Done);
 
             let worktree_progress = worker_progress.add_child("checkout");
 
@@ -140,10 +129,10 @@ impl Clone {
             Ok(())
         });
 
-        let fetch_url = fetch_url_rx
-            .recv()
-            .unwrap_or(None)
-            .unwrap_or_else(|| self.url.to_string());
+        let fetch_url = match fetch_rx.recv() {
+            Ok(FetchEvent::Url(Some(url))) => url,
+            _ => self.url.to_string(),
+        };
 
         terminal.insert_before(1, |buf| {
             Line::from(vec!["src ".dark_gray(), fetch_url.into()]).render(buf.area, buf);
@@ -155,29 +144,25 @@ impl Clone {
 
         let spinner_frames = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
         let mut spinner_index = 0;
-
+        let mut fetch_done = false;
         let mut render_error = None;
 
-        while !worker.is_finished() {
-            if fetch_state
-                .compare_exchange(
-                    FETCH_DONE,
-                    FETCH_WRITTEN,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                )
-                .is_ok()
-            {
-                if let Err(err) = terminal.insert_before(1, |buf| {
-                    Line::from(vec!["✓".green(), " fetch".into()]).render(buf.area, buf);
-                }) {
-                    fetch_state.store(FETCH_DONE, Ordering::Release);
-                    render_error = Some(anyhow::Error::from(err));
-                    break;
-                }
-            }
+        while !worker.is_finished() && render_error.is_none() {
+            match fetch_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(FetchEvent::Done) => {
+                    fetch_done = true;
 
-            let fetch_done = fetch_state.load(Ordering::Acquire) >= FETCH_DONE;
+                    if let Err(err) = terminal.insert_before(1, |buf| {
+                        Line::from(vec!["✓".green(), " fetch".into()]).render(buf.area, buf);
+                    }) {
+                        render_error = Some(anyhow::Error::from(err));
+                        break;
+                    }
+                }
+                Ok(FetchEvent::Url(_)) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
 
             let draw_result = terminal.draw(|frame| {
                 let area = frame.area();
@@ -209,8 +194,6 @@ impl Clone {
                 render_error = Some(anyhow::Error::from(err));
                 break;
             }
-
-            thread::sleep(Duration::from_millis(100));
         }
 
         let worker_result = worker
@@ -221,7 +204,7 @@ impl Clone {
             return Err(err);
         }
 
-        if fetch_state.load(Ordering::Acquire) != FETCH_WRITTEN {
+        if !fetch_done {
             terminal.insert_before(1, |buf| {
                 Line::from(vec!["✓".green(), " fetch".into()]).render(buf.area, buf);
             })?;
