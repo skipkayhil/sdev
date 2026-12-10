@@ -29,6 +29,7 @@ default-features = false
 features = [
   "blocking-http-transport-reqwest-rust-tls",
   "max-performance",
+  "progress-tree",
   "sha1",
   "worktree-mutation"
 ]
