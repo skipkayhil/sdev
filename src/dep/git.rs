@@ -13,7 +13,12 @@ use ratatui_core::{
 use ratatui_widgets::paragraph::Paragraph;
 
 use crate::dep::{Dep, MeetResult, MetResult};
-use crate::ui::ratinit::{self, DefaultTerminal};
+use crate::ui::ratinit::DefaultTerminal;
+
+use ratatui_core::terminal::Terminal;
+use ratatui_crossterm::CrosstermBackend;
+use ratatui_crossterm::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use std::io::stdout;
 
 pub struct Clone {
     url: Url,
@@ -65,6 +70,12 @@ impl Clone {
 
         Ok(())
     }
+
+    fn restore() {
+        if let Err(err) = disable_raw_mode() {
+            std::eprintln!("failed to restore terminal: {err}");
+        }
+    }
 }
 
 impl Dep for Clone {
@@ -73,13 +84,31 @@ impl Dep for Clone {
     }
 
     fn meet(&self) -> MeetResult {
-        let mut terminal = ratinit::init_with_options(TerminalOptions {
-            viewport: Viewport::Inline(5),
-        });
+        // BEG ratatui::init_with_options except panic hook doesn't LeaveAlternateScreen
+        // BEG set_panic_hook();
+        {
+            let hook = std::panic::take_hook();
+
+            std::panic::set_hook(Box::new(move |info| {
+                Clone::restore();
+                hook(info);
+            }));
+        }
+        // END set_panic_hook();
+        enable_raw_mode()?;
+        let backend = CrosstermBackend::new(stdout());
+        let mut terminal = Terminal::with_options(
+            backend,
+            TerminalOptions {
+                viewport: Viewport::Inline(5),
+            },
+        )
+        .expect("failed to initialize terminal");
+        // END ratatui::init_with_options
 
         let result = self.run(&mut terminal);
 
-        ratinit::restore();
+        Clone::restore();
 
         result
     }
