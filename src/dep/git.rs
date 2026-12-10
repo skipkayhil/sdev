@@ -5,6 +5,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicU8, Ordering},
+        mpsc,
     },
     thread,
     time::Duration,
@@ -100,20 +101,11 @@ impl Clone {
 
     fn run(&self, terminal: &mut DefaultTerminal) -> MeetResult {
         terminal.insert_before(1, |buf| {
-            Line::from(vec!["src".dark_gray(), format!(" {}", self.url).into()])
-                .render(buf.area, buf);
-        })?;
-
-        terminal.insert_before(1, |buf| {
             Line::from(vec![
                 "dst".dark_gray(),
                 format!(" {}", self.path.to_string_lossy()).into(),
             ])
             .render(buf.area, buf);
-        })?;
-
-        terminal.insert_before(1, |buf| {
-            Line::default().render(buf.area, buf);
         })?;
 
         let progress_tree = gix::progress::prodash::tree::Root::new();
@@ -122,13 +114,24 @@ impl Clone {
         let fetch_state = Arc::new(AtomicU8::new(FETCH_NOT_DONE));
         let worker_fetch_state = Arc::clone(&fetch_state);
 
+        let (fetch_url_tx, fetch_url_rx) = mpsc::sync_channel(1);
+
         let url = self.url.clone();
         let path = self.path.clone();
 
         let worker = thread::spawn(move || -> MeetResult {
             fs::create_dir_all(&path)?;
 
-            let mut prepare_clone = gix::prepare_clone(url, &path)?;
+            let mut prepare_clone =
+                gix::prepare_clone(url, &path)?.configure_remote(move |remote| {
+                    let fetch_url = remote
+                        .url(gix::remote::Direction::Fetch)
+                        .map(ToString::to_string);
+
+                    let _ = fetch_url_tx.send(fetch_url);
+
+                    Ok(remote)
+                });
 
             let fetch_progress = worker_progress.add_child("fetch");
 
@@ -143,6 +146,21 @@ impl Clone {
 
             Ok(())
         });
+
+        let fetch_url = fetch_url_rx
+            .recv()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| self.url.to_string());
+
+        terminal.insert_before(1, |buf| {
+            Line::from(vec!["src".dark_gray(), format!(" {fetch_url}").into()])
+                .render(buf.area, buf);
+        })?;
+
+        terminal.insert_before(1, |buf| {
+            Line::default().render(buf.area, buf);
+        })?;
 
         let spinner_frames = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
         let mut spinner_index = 0;
