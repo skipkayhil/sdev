@@ -40,6 +40,7 @@ pub enum Error {
     MissingTargetRemote,
     PathEncoding(#[source] bstr::Utf8Error),
     PathFormat,
+    UnsupportedHost(String),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -58,7 +59,6 @@ pub enum UrlStrategy {
         path: String,
         source: String,
     },
-    Unknown,
 }
 
 impl TryFrom<&gix::Repository> for UrlStrategy {
@@ -118,7 +118,7 @@ impl TryFrom<&gix::Repository> for UrlStrategy {
                     }
                 }
             },
-            _ => Self::Unknown,
+            _ => return Err(Error::UnsupportedHost(target_host.into())),
         })
     }
 }
@@ -136,7 +136,6 @@ impl UrlStrategy {
 
                 format!("https://{host}/{path}/pull/{target_string}{source}:{branch}")
             }
-            _ => todo!(),
         }
     }
 
@@ -158,7 +157,6 @@ impl UrlStrategy {
 
                 format!("https://{host}/{path}/blob/{git_ref}/{relative_path}{line_trailer}")
             }
-            _ => todo!(),
         }
     }
 }
