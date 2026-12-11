@@ -45,7 +45,7 @@ pub mod pr {
         let head = repo.head_ref()?.ok_or(anyhow::anyhow!("detached head"))?;
         let branch = head.name().file_name();
 
-        let url = UrlStrategy::try_from(&repo)?.pull_request_url(branch, target);
+        let url = UrlStrategy::try_from(&repo)?.pull_request_url(branch, target.as_deref());
 
         if let Some(remote) = head.remote(Direction::Fetch) {
             // TODO: it would be cool if a "git status" type check could be added here which ensure

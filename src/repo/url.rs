@@ -7,28 +7,20 @@ pub const ORIGIN: &str = "origin";
 const UPSTREAM: &str = "upstream";
 
 #[derive(thiserror::Error, Debug)]
-#[error("error opening pr")]
+#[error("error inspecting repository")]
 pub enum Error {
     MissingOriginForFork,
     MissingRemoteHost,
-    MissingRemoteUrl(&'static str),
+    MissingRemoteUrl(Remote),
     MissingTargetRemote,
     PathEncoding(#[source] bstr::Utf8Error),
     PathFormat,
 }
 
-enum Remote {
+#[derive(Clone, Copy, Debug)]
+pub enum Remote {
     Origin,
     Upstream,
-}
-
-impl From<&Remote> for &str {
-    fn from(r: &Remote) -> Self {
-        match r {
-            Remote::Origin => ORIGIN,
-            Remote::Upstream => UPSTREAM,
-        }
-    }
 }
 
 pub enum UrlStrategy {
@@ -58,7 +50,7 @@ impl TryFrom<&gix::Repository> for UrlStrategy {
 
         let target_git_url = target_remote
             .url(Direction::Fetch)
-            .ok_or_else(|| Error::MissingRemoteUrl((&remote_type).into()))?;
+            .ok_or(Error::MissingRemoteUrl(remote_type))?;
         let target_host = target_git_url.host().ok_or(Error::MissingRemoteHost)?;
 
         let target_path =
@@ -77,7 +69,7 @@ impl TryFrom<&gix::Repository> for UrlStrategy {
 
                     let url = origin
                         .url(Direction::Fetch)
-                        .ok_or(Error::MissingRemoteUrl(ORIGIN))?;
+                        .ok_or(Error::MissingRemoteUrl(Remote::Origin))?;
 
                     let source = {
                         let path = url.path.to_path().map_err(Error::PathEncoding)?;
@@ -107,21 +99,15 @@ impl TryFrom<&gix::Repository> for UrlStrategy {
 }
 
 impl UrlStrategy {
-    pub fn pull_request_url(&self, branch: &bstr::BStr, target: &Option<String>) -> String {
+    pub fn pull_request_url(&self, branch: &bstr::BStr, target: Option<&str>) -> String {
         match self {
             Self::GithubOrigin { host, path } => {
-                let target_string = target
-                    .as_ref()
-                    .map(|name| format!("{name}..."))
-                    .unwrap_or_default();
+                let target_string = target.map(|name| format!("{name}...")).unwrap_or_default();
 
                 format!("https://{host}/{path}/pull/{target_string}{branch}")
             }
             Self::GithubUpstream { host, path, source } => {
-                let target_string = target
-                    .as_ref()
-                    .map(|name| format!("{name}..."))
-                    .unwrap_or_default();
+                let target_string = target.map(|name| format!("{name}...")).unwrap_or_default();
 
                 format!("https://{host}/{path}/pull/{target_string}{source}:{branch}")
             }
@@ -131,10 +117,7 @@ impl UrlStrategy {
 
     pub fn file_url(&self, relative_path: &str) -> String {
         match self {
-            Self::GithubOrigin { host, path } => {
-                format!("https://{host}/{path}/blob/-/{relative_path}")
-            }
-            Self::GithubUpstream { host, path, .. } => {
+            Self::GithubOrigin { host, path } | Self::GithubUpstream { host, path, .. } => {
                 format!("https://{host}/{path}/blob/-/{relative_path}")
             }
             _ => todo!(),
@@ -155,7 +138,7 @@ mod tests {
 
         assert_eq!(
             "https://github.com/skipkayhil/sdev/pull/hm-asdf",
-            url_strategy.pull_request_url("hm-asdf".into(), &None)
+            url_strategy.pull_request_url("hm-asdf".into(), None)
         );
     }
 
@@ -168,7 +151,7 @@ mod tests {
 
         assert_eq!(
             "https://github.com/rails/rails/pull/8-1-stable...hm-asdf",
-            url_strategy.pull_request_url("hm-asdf".into(), &Some("8-1-stable".into()))
+            url_strategy.pull_request_url("hm-asdf".into(), Some("8-1-stable"))
         );
     }
 }
