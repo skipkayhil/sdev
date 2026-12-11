@@ -4,6 +4,8 @@ use gix::url::{Scheme, Url};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
+pub mod url;
+
 #[derive(Clone)]
 pub struct GitRepo {
     name: String,
