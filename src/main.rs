@@ -20,6 +20,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Convert a file path to a URL
+    Browse { path: PathBuf },
     /// Clone a git repository into a standardized path
     Clone { repo: GitRepoSource },
     /// Open a link for the current repository
@@ -59,6 +61,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     match &cli.command {
+        Commands::Browse { path } => cmd::browse::run(path),
         Commands::Clone { repo } => cmd::clone::run(repo, &config),
         Commands::Open(open) => match &open.command {
             OpenCommands::File { path } => cmd::open::file::run(path),

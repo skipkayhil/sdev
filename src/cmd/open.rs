@@ -1,26 +1,10 @@
 pub mod file {
-    use anyhow::anyhow;
-    use std::env;
-    use std::fs;
     use std::path::Path;
 
-    use crate::repo::url::UrlStrategy;
+    use crate::repo::url::try_file_url_from_pwd;
 
     pub fn run(path: &Path) -> anyhow::Result<()> {
-        let pwd = env::current_dir()?;
-        let repo = gix::discover(pwd)?;
-
-        let repo_root = repo.workdir().ok_or(anyhow!("No worktree"))?;
-
-        let canonical_path = fs::canonicalize(path)?;
-
-        let relative_path = canonical_path
-            .strip_prefix(repo_root)
-            .map_err(|_| anyhow!("Path not in worktree"))?
-            .to_str()
-            .ok_or(anyhow!("Path is invalid UTF-8"))?;
-
-        let url = UrlStrategy::try_from(&repo)?.file_url(relative_path);
+        let url = try_file_url_from_pwd(path)?;
 
         println!("Opening {url}");
 

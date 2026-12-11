@@ -1,10 +1,31 @@
+use std::env;
+use std::fs;
 use std::path::Component;
+use std::path::Path;
 
+use anyhow::anyhow;
 use bstr::ByteSlice;
 use gix::remote::Direction;
 
 pub const ORIGIN: &str = "origin";
 const UPSTREAM: &str = "upstream";
+
+pub fn try_file_url_from_pwd(path: &Path) -> anyhow::Result<String> {
+    let pwd = env::current_dir()?;
+    let repo = gix::discover(pwd)?;
+
+    let repo_root = repo.workdir().ok_or(anyhow!("No worktree"))?;
+
+    let canonical_path = fs::canonicalize(path)?;
+
+    let relative_path = canonical_path
+        .strip_prefix(repo_root)
+        .map_err(|_| anyhow!("Path not in worktree"))?
+        .to_str()
+        .ok_or(anyhow!("Path is invalid UTF-8"))?;
+
+    Ok(UrlStrategy::try_from(&repo)?.file_url(relative_path))
+}
 
 #[derive(thiserror::Error, Debug)]
 #[error("error inspecting repository")]
