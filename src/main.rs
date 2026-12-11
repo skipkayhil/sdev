@@ -21,7 +21,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Convert a file path to a URL
-    Browse { path: PathBuf },
+    Browse(BrowseArgs),
     /// Clone a git repository into a standardized path
     Clone { repo: GitRepoSource },
     /// Open a link for the current repository
@@ -33,6 +33,28 @@ enum Commands {
         #[arg(long, default_value_t = cmd::tmux::Mode::Repos, value_enum)]
         mode: cmd::tmux::Mode,
     },
+}
+
+#[derive(Args)]
+struct BrowseArgs {
+    path: PathBuf,
+
+    /// Line range to link to (e.g. 42:67)
+    #[arg(long, value_parser = parse_lines)]
+    lines: Option<(usize, usize)>,
+}
+
+fn parse_lines(s: &str) -> Result<(usize, usize), String> {
+    let (start, end) = s.split_once(':').ok_or("expected format START:END")?;
+
+    let start = start.parse().map_err(|_| "invalid start line")?;
+    let end = end.parse().map_err(|_| "invalid end line")?;
+
+    if start == 0 || start > end {
+        return Err("invalid line range".into());
+    }
+
+    Ok((start, end))
 }
 
 #[derive(Debug, Args)]
@@ -61,7 +83,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     match &cli.command {
-        Commands::Browse { path } => cmd::browse::run(path),
+        Commands::Browse(BrowseArgs { path, lines }) => cmd::browse::run(path, *lines),
         Commands::Clone { repo } => cmd::clone::run(repo, &config),
         Commands::Open(open) => match &open.command {
             OpenCommands::File { path } => cmd::open::file::run(path),

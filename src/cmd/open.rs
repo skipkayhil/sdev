@@ -4,7 +4,7 @@ pub mod file {
     use crate::repo::url::try_file_url_from_pwd;
 
     pub fn run(path: &Path) -> anyhow::Result<()> {
-        let url = try_file_url_from_pwd(path)?;
+        let url = try_file_url_from_pwd(path, None)?;
 
         println!("Opening {url}");
 

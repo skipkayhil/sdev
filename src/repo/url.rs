@@ -10,9 +10,13 @@ use gix::remote::Direction;
 pub const ORIGIN: &str = "origin";
 const UPSTREAM: &str = "upstream";
 
-pub fn try_file_url_from_pwd(path: &Path) -> anyhow::Result<String> {
+pub fn try_file_url_from_pwd(path: &Path, lines: Option<(usize, usize)>) -> anyhow::Result<String> {
     let pwd = env::current_dir()?;
     let repo = gix::discover(pwd)?;
+
+    let git_ref = lines
+        .map(|_| repo.head_commit().map(|commit| commit.id().to_string()))
+        .transpose()?;
 
     let repo_root = repo.workdir().ok_or(anyhow!("No worktree"))?;
 
@@ -24,7 +28,7 @@ pub fn try_file_url_from_pwd(path: &Path) -> anyhow::Result<String> {
         .to_str()
         .ok_or(anyhow!("Path is invalid UTF-8"))?;
 
-    Ok(UrlStrategy::try_from(&repo)?.file_url(relative_path))
+    Ok(UrlStrategy::try_from(&repo)?.file_url(relative_path, git_ref, lines))
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -136,10 +140,23 @@ impl UrlStrategy {
         }
     }
 
-    pub fn file_url(&self, relative_path: &str) -> String {
+    fn file_url(
+        &self,
+        relative_path: &str,
+        maybe_ref: Option<String>,
+        lines: Option<(usize, usize)>,
+    ) -> String {
         match self {
             Self::GithubOrigin { host, path } | Self::GithubUpstream { host, path, .. } => {
-                format!("https://{host}/{path}/blob/-/{relative_path}")
+                let git_ref = maybe_ref.unwrap_or_else(|| "-".into());
+
+                let line_trailer = match lines {
+                    Some((start, end)) if start == end => format!("#L{start}"),
+                    Some((start, end)) => format!("#L{start}-L{end}"),
+                    None => String::new(),
+                };
+
+                format!("https://{host}/{path}/blob/{git_ref}/{relative_path}{line_trailer}")
             }
             _ => todo!(),
         }
