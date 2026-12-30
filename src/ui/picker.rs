@@ -1,4 +1,4 @@
-use frizbee::{Config, MatchIndices, Matcher};
+use frizbee::{Config, MatchIndices, Matcher, Pattern};
 use ratatui_core::{
     buffer::Buffer,
     layout::Rect,
@@ -8,37 +8,42 @@ use ratatui_core::{
 };
 use ratatui_widgets::{block::Block, borders::Borders};
 
-struct Item<T>(String, T);
+pub mod strategy;
 
-impl<T> AsRef<str> for Item<T> {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
+pub type MatchStrategy = fn(labels: &[String], query: &[Pattern], matches: &mut Vec<MatchIndices>);
 
 pub struct Picker<T> {
-    items: Vec<Item<T>>,
+    labels: Vec<String>,
+    items: Vec<T>,
     matches: Vec<MatchIndices>,
+    strategy: MatchStrategy,
 }
 
 const DARK_GRAY: Style = Style::new().dark_gray();
 
 impl<T> Picker<T> {
     pub fn new(items: impl IntoIterator<Item = (String, T)>) -> Self {
+        let (labels, items) = items.into_iter().unzip();
         let mut picker = Self {
-            items: items
-                .into_iter()
-                .map(|(label, data)| Item(label, data))
-                .collect(),
+            labels,
+            items,
             matches: Vec::new(),
+            strategy: |_, _, _| {},
         };
         picker.search("");
         picker
     }
 
+    pub fn with_strategy(mut self, strategy: MatchStrategy) -> Self {
+        self.strategy = strategy;
+        self.search("");
+        self
+    }
+
     pub fn search(&mut self, query: &str) {
-        self.matches =
-            Matcher::from_query(query, &Config::default()).match_list_indices(&self.items);
+        let mut matcher = Matcher::from_query(query, &Config::default());
+        self.matches = matcher.match_list_indices(&self.labels);
+        (self.strategy)(&self.labels, matcher.patterns(), &mut self.matches);
     }
 
     pub fn len(&self) -> usize {
@@ -47,7 +52,7 @@ impl<T> Picker<T> {
 
     pub fn get(&self, row: usize) -> Option<&T> {
         let matched = self.matches.get(row)?;
-        Some(&self.items[matched.index as usize].1)
+        self.items.get(matched.index as usize)
     }
 
     pub fn render(&self, selected_index: usize, area: Rect, buf: &mut Buffer) {
@@ -71,7 +76,7 @@ impl<T> Picker<T> {
                 DARK_GRAY
             };
 
-            let label = Span::raw(self.items[matched.index as usize].as_ref());
+            let label = Span::raw(self.labels[matched.index as usize].as_str());
             let highlighted_label: Line = label
                 .styled_graphemes(base)
                 .map(|grapheme| {

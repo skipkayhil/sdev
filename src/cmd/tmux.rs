@@ -6,7 +6,7 @@ use walkdir::WalkDir;
 
 use crate::repo::GitRepo;
 use crate::shell::tmux::{Session, list_sessions};
-use crate::ui::picker::Picker;
+use crate::ui::picker::{Picker, strategy::rank_paths};
 use crate::ui::ratinit::{self, DefaultTerminal};
 
 mod ui;
@@ -35,7 +35,7 @@ impl App {
 
         Ok(Self {
             mode,
-            repo_picker: Picker::new(repos),
+            repo_picker: Picker::new(repos).with_strategy(rank_paths),
             session_picker: Picker::new(sessions),
             search: String::new(),
             selected: 0,
