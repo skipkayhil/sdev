@@ -22,7 +22,6 @@ struct App {
     repo_picker: Picker<GitRepo>,
     session_picker: Picker<Session>,
     search: String,
-    selected: usize,
 }
 
 impl App {
@@ -38,16 +37,7 @@ impl App {
             repo_picker: Picker::new(repos).with_strategy(rank_paths),
             session_picker: Picker::new(sessions),
             search: String::new(),
-            selected: 0,
         })
-    }
-
-    fn select(&mut self, row: usize) {
-        let count = match self.mode {
-            Mode::Repos => self.repo_picker.len(),
-            Mode::Sessions => self.session_picker.len(),
-        };
-        self.selected = row.min(count.saturating_sub(1));
     }
 
     fn update_search(&mut self) {
@@ -55,7 +45,6 @@ impl App {
             Mode::Repos => self.repo_picker.search(&self.search),
             Mode::Sessions => self.session_picker.search(&self.search),
         }
-        self.select(self.selected);
     }
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<bool> {
@@ -68,8 +57,14 @@ impl App {
                 match key.code {
                     KeyCode::Esc => return Ok(false),
                     KeyCode::Enter => return Ok(true),
-                    KeyCode::Up => self.select(self.selected.saturating_add(1)),
-                    KeyCode::Down => self.select(self.selected.saturating_sub(1)),
+                    KeyCode::Up => match self.mode {
+                        Mode::Repos => self.repo_picker.select_next(),
+                        Mode::Sessions => self.session_picker.select_next(),
+                    },
+                    KeyCode::Down => match self.mode {
+                        Mode::Repos => self.repo_picker.select_prev(),
+                        Mode::Sessions => self.session_picker.select_prev(),
+                    },
                     KeyCode::Char(key) => {
                         self.search.push(key);
                         self.update_search();
@@ -119,12 +114,12 @@ pub fn run(mode: Mode, config: crate::Config) -> anyhow::Result<()> {
     if chosen? {
         match app.mode {
             Mode::Repos => {
-                if let Some(repo) = app.repo_picker.get(app.selected) {
+                if let Some(repo) = app.repo_picker.selected() {
                     Session::find_or_create_in(repo.name(), repo.path())?.attach_or_switch()?;
                 }
             }
             Mode::Sessions => {
-                if let Some(session) = app.session_picker.get(app.selected) {
+                if let Some(session) = app.session_picker.selected() {
                     session.attach_or_switch()?;
                 }
             }

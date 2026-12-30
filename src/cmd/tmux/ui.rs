@@ -18,13 +18,9 @@ pub fn render(app: &App, frame: &mut Frame) {
         app.search.as_str().bold(),
     ]);
 
-    match &app.mode {
-        Mode::Repos => app
-            .repo_picker
-            .render(app.selected, layout[0], frame.buffer_mut()),
-        Mode::Sessions => app
-            .session_picker
-            .render(app.selected, layout[0], frame.buffer_mut()),
+    match app.mode {
+        Mode::Repos => app.repo_picker.render(layout[0], frame.buffer_mut()),
+        Mode::Sessions => app.session_picker.render(layout[0], frame.buffer_mut()),
     };
 
     frame.render_widget(prompt, layout[1]);

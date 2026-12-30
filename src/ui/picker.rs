@@ -16,6 +16,7 @@ pub struct Picker<T> {
     labels: Vec<String>,
     items: Vec<T>,
     matches: Vec<MatchIndices>,
+    selected_row: usize,
     strategy: MatchStrategy,
 }
 
@@ -28,6 +29,7 @@ impl<T> Picker<T> {
             labels,
             items,
             matches: Vec::new(),
+            selected_row: 0,
             strategy: |_, _, _| {},
         };
         picker.search("");
@@ -44,18 +46,27 @@ impl<T> Picker<T> {
         let mut matcher = Matcher::from_query(query, &Config::default());
         self.matches = matcher.match_list_indices(&self.labels);
         (self.strategy)(&self.labels, matcher.patterns(), &mut self.matches);
+        self.select_row(self.selected_row);
     }
 
-    pub fn len(&self) -> usize {
-        self.matches.len()
+    fn select_row(&mut self, row: usize) {
+        self.selected_row = row.min(self.matches.len().saturating_sub(1));
     }
 
-    pub fn get(&self, row: usize) -> Option<&T> {
-        let matched = self.matches.get(row)?;
+    pub fn select_next(&mut self) {
+        self.select_row(self.selected_row.saturating_add(1));
+    }
+
+    pub fn select_prev(&mut self) {
+        self.selected_row = self.selected_row.saturating_sub(1);
+    }
+
+    pub fn selected(&self) -> Option<&T> {
+        let matched = self.matches.get(self.selected_row)?;
         self.items.get(matched.index as usize)
     }
 
-    pub fn render(&self, selected_index: usize, area: Rect, buf: &mut Buffer) {
+    pub fn render(&self, area: Rect, buf: &mut Buffer) {
         let block = Block::default()
             .borders(Borders::BOTTOM)
             .border_style(DARK_GRAY);
@@ -64,7 +75,7 @@ impl<T> Picker<T> {
 
         let gutter = 2.min(inner.width);
         for (index, matched) in (0..inner.height).zip(self.matches.iter()) {
-            let row_is_selected = selected_index == index.into();
+            let row_is_selected = self.selected_row == index.into();
 
             let y = inner.bottom() - 1 - index;
 
