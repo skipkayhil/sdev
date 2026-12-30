@@ -89,7 +89,7 @@ fn main() -> anyhow::Result<()> {
             OpenCommands::File { path } => cmd::open::file::run(path),
             OpenCommands::Pr { target } => cmd::open::pr::run(target),
         },
-        Commands::Tmux { mode } => cmd::tmux::run(mode, config),
+        Commands::Tmux { mode } => cmd::tmux::run(*mode, config),
     }
 }
 

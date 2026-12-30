@@ -11,7 +11,7 @@ use crate::ui::ratinit::{self, DefaultTerminal};
 
 mod ui;
 
-#[derive(Clone, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum)]
 pub enum Mode {
     Repos,
     Sessions,
@@ -150,10 +150,10 @@ impl App {
     }
 }
 
-pub fn run(mode: &Mode, config: crate::Config) -> anyhow::Result<()> {
+pub fn run(mode: Mode, config: crate::Config) -> anyhow::Result<()> {
     let mut terminal = ratinit::init();
 
-    let mut app = App::new(mode.clone(), &config.root);
+    let mut app = App::new(mode, &config.root);
     let app_result = app.run(&mut terminal, &config.root);
 
     ratinit::restore();
