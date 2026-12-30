@@ -161,22 +161,19 @@ pub fn run(mode: &Mode, config: crate::Config) -> anyhow::Result<()> {
     // Ensure the terminal is reset before possibly returning early
     app_result?;
 
-    if let Status::Aborted = app.status {
-        return Ok(());
+    if !matches!(app.status, Status::Aborted) {
+        match &app.mode {
+            Mode::Repos => {
+                if let Some(repo) = app.repo_picker.selected_data() {
+                    Session::find_or_create_in(repo.name(), repo.path())?.attach_or_switch()?;
+                };
+            }
+            Mode::Sessions => {
+                if let Some(session) = app.session_picker.selected_data() {
+                    session.attach_or_switch()?;
+                };
+            }
+        }
     };
-
-    match &app.mode {
-        Mode::Repos => {
-            let Some(repo) = app.repo_picker.selected_data() else {
-                return Ok(());
-            };
-            Ok(Session::find_or_create_in(repo.name(), repo.path())?.attach_or_switch()?)
-        }
-        Mode::Sessions => {
-            let Some(session) = app.session_picker.selected_data() else {
-                return Ok(());
-            };
-            Ok(session.attach_or_switch()?)
-        }
-    }
+    Ok(())
 }
