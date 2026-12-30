@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use clap::ValueEnum;
 use ratatui_crossterm::crossterm::event::{self, KeyCode, KeyEventKind};
@@ -17,163 +17,118 @@ pub enum Mode {
     Sessions,
 }
 
-enum Status {
-    Running,
-    Aborted,
-    Complete,
-}
-
 struct App {
     mode: Mode,
-    repo_picker: Picker<GitRepo, PathBuf>,
-    session_picker: Picker<Session, ()>,
+    repo_picker: Picker<GitRepo>,
+    session_picker: Picker<Session>,
     search: String,
-    status: Status,
+    selected: usize,
 }
 
 impl App {
-    pub fn new(mode: Mode, root: &Path) -> Self {
-        Self {
+    fn try_new(mode: Mode, root: &Path) -> anyhow::Result<Self> {
+        let repos = list_repositories(root);
+
+        let sessions = list_sessions()?
+            .into_iter()
+            .map(|session| (session.name_str().into(), session));
+
+        Ok(Self {
             mode,
-            repo_picker: Picker::new(
-                |repo_ref, data| repo_ref.relative_path(data).to_string_lossy().into(),
-                root.to_owned(),
-            ),
-            session_picker: Picker::new(|session, _| session.name_str().into(), ()),
+            repo_picker: Picker::new(repos),
+            session_picker: Picker::new(sessions),
             search: String::new(),
-            status: Status::Running,
-        }
+            selected: 0,
+        })
     }
 
-    pub fn pop_char(&mut self) {
-        self.search.pop();
-        match &self.mode {
-            Mode::Repos => &self.repo_picker.pop_char(&self.search),
-            Mode::Sessions => &self.session_picker.pop_char(&self.search),
+    fn select(&mut self, row: usize) {
+        let count = match self.mode {
+            Mode::Repos => self.repo_picker.len(),
+            Mode::Sessions => self.session_picker.len(),
         };
+        self.selected = row.min(count.saturating_sub(1));
     }
 
-    pub fn push_char(&mut self, c: char) {
-        self.search.push(c);
-        match &self.mode {
-            Mode::Repos => &self.repo_picker.push_char(&self.search),
-            Mode::Sessions => &self.session_picker.push_char(&self.search),
-        };
-    }
-
-    fn dec_selection(&mut self) {
-        match &self.mode {
-            Mode::Repos => self.repo_picker.dec_selection(),
-            Mode::Sessions => self.session_picker.dec_selection(),
-        };
-    }
-
-    fn inc_selection(&mut self) {
-        match &self.mode {
-            Mode::Repos => self.repo_picker.inc_selection(),
-            Mode::Sessions => self.session_picker.inc_selection(),
-        };
-    }
-
-    pub fn abort(&mut self) {
-        self.status = Status::Aborted
-    }
-
-    pub fn complete(&mut self) {
-        self.status = Status::Complete
-    }
-
-    pub fn is_running(&self) -> bool {
-        matches!(&self.status, Status::Running)
-    }
-
-    fn toggle_mode(&mut self) {
+    fn update_search(&mut self) {
         match self.mode {
-            Mode::Repos => {
-                self.mode = Mode::Sessions;
-                self.session_picker.pop_char(&self.search);
-                self.session_picker.tick();
-                self.session_picker.select(self.repo_picker.selected());
-            }
-            Mode::Sessions => {
-                self.mode = Mode::Repos;
-                self.repo_picker.pop_char(&self.search);
-                self.repo_picker.tick();
-                self.repo_picker.select(self.session_picker.selected());
-            }
+            Mode::Repos => self.repo_picker.search(&self.search),
+            Mode::Sessions => self.session_picker.search(&self.search),
         }
+        self.select(self.selected);
     }
 
-    pub fn run(&mut self, terminal: &mut DefaultTerminal, root: &Path) -> anyhow::Result<()> {
-        {
-            let mut it = WalkDir::new(root).into_iter();
-
-            while let Some(Ok(entry)) = it.next() {
-                if entry.path().join(".git").read_dir().is_ok() {
-                    it.skip_current_dir();
-
-                    if let Some(name) = entry.file_name().to_str() {
-                        let repo = GitRepo::new(name.into(), entry.path().into());
-
-                        self.repo_picker.push(repo);
-                    }
-                }
-            }
-        };
-
-        for session in list_sessions()? {
-            self.session_picker.push(session);
-        }
-
-        while self.is_running() {
+    fn run(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<bool> {
+        loop {
             terminal.draw(|frame| ui::render(self, frame))?;
 
-            if event::poll(std::time::Duration::from_millis(16))? {
-                if let event::Event::Key(key) = event::read()? {
-                    if key.kind == KeyEventKind::Press {
-                        match key.code {
-                            KeyCode::Esc => self.abort(),
-                            KeyCode::Char(key) => self.push_char(key),
-                            KeyCode::Backspace => self.pop_char(),
-                            KeyCode::Up => self.inc_selection(),
-                            KeyCode::Down => self.dec_selection(),
-                            KeyCode::Enter => self.complete(),
-                            KeyCode::Tab => self.toggle_mode(),
-                            _ => (),
-                        }
+            if let event::Event::Key(key) = event::read()?
+                && key.kind == KeyEventKind::Press
+            {
+                match key.code {
+                    KeyCode::Esc => return Ok(false),
+                    KeyCode::Enter => return Ok(true),
+                    KeyCode::Up => self.select(self.selected.saturating_add(1)),
+                    KeyCode::Down => self.select(self.selected.saturating_sub(1)),
+                    KeyCode::Char(key) => {
+                        self.search.push(key);
+                        self.update_search();
                     }
+                    KeyCode::Backspace => {
+                        self.search.pop();
+                        self.update_search();
+                    }
+                    KeyCode::Tab => {
+                        self.mode = match self.mode {
+                            Mode::Repos => Mode::Sessions,
+                            Mode::Sessions => Mode::Repos,
+                        };
+                        self.update_search();
+                    }
+                    _ => (),
                 }
             }
         }
-
-        Ok(())
     }
+}
+
+fn list_repositories(root: &Path) -> Vec<(String, GitRepo)> {
+    let mut repos = Vec::new();
+    let mut entries = WalkDir::new(root).into_iter();
+    while let Some(Ok(entry)) = entries.next() {
+        if entry.path().join(".git").read_dir().is_ok() {
+            entries.skip_current_dir();
+            if let Some(name) = entry.file_name().to_str() {
+                let repo = GitRepo::new(name.into(), entry.path().into());
+                let label = repo.relative_path(root).to_string_lossy().into_owned();
+                repos.push((label, repo));
+            }
+        }
+    }
+    repos
 }
 
 pub fn run(mode: Mode, config: crate::Config) -> anyhow::Result<()> {
     let mut terminal = ratinit::init();
 
-    let mut app = App::new(mode, &config.root);
-    let app_result = app.run(&mut terminal, &config.root);
+    let mut app = App::try_new(mode, &config.root)?;
+    let chosen = app.run(&mut terminal);
 
     ratinit::restore();
 
-    // Ensure the terminal is reset before possibly returning early
-    app_result?;
-
-    if !matches!(app.status, Status::Aborted) {
-        match &app.mode {
+    if chosen? {
+        match app.mode {
             Mode::Repos => {
-                if let Some(repo) = app.repo_picker.selected_data() {
+                if let Some(repo) = app.repo_picker.get(app.selected) {
                     Session::find_or_create_in(repo.name(), repo.path())?.attach_or_switch()?;
-                };
+                }
             }
             Mode::Sessions => {
-                if let Some(session) = app.session_picker.selected_data() {
+                if let Some(session) = app.session_picker.get(app.selected) {
                     session.attach_or_switch()?;
-                };
+                }
             }
         }
-    };
+    }
     Ok(())
 }
